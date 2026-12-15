@@ -701,3 +701,15 @@ The goal is to evaluate how the candidate works with AI-generated code, how they
 Keep the solution simple.
 
 We are not looking for a perfect event-driven platform. We are looking for a small and thoughtful implementation that shows how you reason about distributed events, TTL expiration, ambiguous requirements, database modeling, AI-assisted development, task decomposition, and testing standards.
+
+--
+
+# Decisions
+
+## Use empty class instead interface
+
+Usually, I opt for interfaces when I have some kind of expectation to have more than a single implementation of the class. Since this project is meant to be simple, I don't see any gain in adding unecessary complexity
+
+## Left the database password as CHANGE_ME
+
+The password isn't changed to run the application since the values are only for local usage. In real case the image would access the password through a key vault.
