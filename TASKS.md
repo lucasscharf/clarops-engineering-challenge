@@ -15,19 +15,19 @@ Human part: execute the code, update anything that is necessary and run the code
 AI part: verify if there is any security related problem in this codebase, review the tasks generated
 Expected outcome: TASKS.md filled, CLAUDE.md filled (alongside any needed harness), have application running
 
-## Task 2 - Answer open questions < We are here
+## Task 2 - Answer open questions
 
 There are some questions that need to be answered in the README.md, need to answer them
-In this step other questions that would rise should be answered
+In this step other questions that would rise should be answered (ok)
 
 Human part: Define the approach to answer the questions
 AI part: challenge the human about the answer
 Expected outcome: the Decisions section in README.md filled with the answers
 
-## Task 3 - Define the data model
+## Task 3 - Define the data model < We are here
 
 Both API data model and database model
-Create init script for the database
+Define the DDL for the data model and include the initialization script inside the `docker/init-scripts/db/` folder.
 Generate the empty classes for testing
 
 Human part: define the data model, review the AI work

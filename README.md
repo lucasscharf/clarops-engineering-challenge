@@ -706,10 +706,67 @@ We are not looking for a perfect event-driven platform. We are looking for a sma
 
 # Decisions
 
-## Use empty class instead interface
+## Use empty class instead of interface
 
-Usually, I opt for interfaces when I have some kind of expectation to have more than a single implementation of the class. Since this project is meant to be simple, I don't see any gain in adding unecessary complexity
+Usually, I opt for interfaces when I have some kind of expectation to have more than a single implementation of the class. Since this project is meant to be simple, I don't see any gain in adding unnecessary complexity.
 
 ## Left the database password as CHANGE_ME
+The password isn't changed to run the application since the values are only for local usage. In a real case the image would access the password through a key vault.
 
-The password isn't changed to run the application since the values are only for local usage. In real case the image would access the password through a key vault.
+## A simple index is enough to keep the latest-event lookup cheap
+Both POST and GET API will need only to see the current state of the trace. Postgres is really efficient to deal with it with an index.
+
+## We limited the size of the event to 1MB. Bigger events will receive error.
+This challenge didn't define the limits so I defined a value that is reasonable. Datadog limit is 1MB (https://docs.datadoghq.com/logs/log_collection/?tab=host).
+
+## We will only answer GET /traces/{traceId}/status endpoint
+This API doesn't need to provide historical data, so we don't save every received event. Each trace has a single row with its most recent information, which is enough to answer `GET /traces/{traceId}/status` and to validate the next event.
+Also, we won't store any information that is not needed for this endpoint.
+
+# Answers
+1. What should happen if the same `eventId` is received more than once?
+Since we are only storing the status and not the whole set of events, then we can't easily guarantee if an `eventId` were already sent, so we will accept it as a normal event.
+
+2. What should happen if an event arrives with a different `eventName` than the currently expected event?
+Similar to before 409 status.
+
+3. What should happen if the expected event arrives after the TTL already expired?
+Similar to before 409 status.
+
+4. Should TTL be calculated from `occurredAt` or from the time the event was received by the service?
+The TTL should be calculated from the moment that the event is received by this service. To use `occurredAt` to calculate we would need to synchronize the clocks from different systems. This is a complicated task and, sometimes, even impossible.
+
+5. Should a completed trace accept more events?
+No. It should receive a 409. If we allow a completed trace to accept more events, then we would need to allow out of order events. Allowing out of order would increase the complexity of our system and could affect answer 2.
+
+6. What should happen if the first event is also a final event?
+The spec in readme.md says "If the event is marked as final, the trace should move to `COMPLETED`." So we will handle it as a final event moving the state to final and not receiving any more events.
+
+7. What should happen if an event with `result = ERROR` defines a next expected event?
+The status remains "status": "WAITING_OTHER_EVENT", but the "lastEventResult": "ERROR",
+
+8. Should `metadata` be stored as JSON, structured columns, or ignored?
+Since our focus is to only answer the API of status then we will ignore the `metadata`. However, if we would store all data we would store it as plain json if we didn't need to do any kind of filter on this data.
+
+9. How should the service avoid inconsistent trace states?
+The consistent state is defined by the most recent event, kept in a table with one row per trace holding its most recent information. Before applying an event, the service reads the trace row with `SELECT ... FOR UPDATE` inside the transaction that updates it, checks whether the new event keeps the trace in a consistent state, and then updates the row.
+The lock makes concurrent requests for the same trace run one at a time, so two requests never decide based on the same state.
+
+10. What should be returned when querying a `traceId` that does not exist?
+Should return 404 - Not Found following REST semi-standard.
+
+11. What to do if an event doesn't have ttl or `nextExpectedEvent`?
+In case of missing `nextEventTtlSeconds` then `nextExpectedBefore` is null and the ttl is infinity.
+In case of missing `nextExpectedEvent` then `nextExpectedEvent` is null and any event is accepted.
+
+12. What to do if an event happens during a daylight saving time change?
+Persist the data with UTC and only add timezone when needed to avoid those situations.
+
+13. What to do if the event is bigger than 1MB
+We will return a status error 413 and not count the event in `eventCount`.
+
+14. What will happen if an event is received at the same instant that ttl is expired?
+The ttl is exclusive, meaning that the event won't be accepted and the state is an error
+
+15. Are rejected events saved?
+No and `eventsReceived` counts only valid events.
