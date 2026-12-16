@@ -704,6 +704,22 @@ We are not looking for a perfect event-driven platform. We are looking for a sma
 
 --
 
+# Problem Understanding
+
+This challenge is about an event tracker with two endpoints: one that receives the events of a trace (`POST /events`) and one that reads the state of the trace (`GET /traces/{traceId}/status`). The challenge is intentionally simple, so it can be done in less than one day.
+
+I tried to apply the standards I usually apply in my work:
+
+- Specific response codes instead of broad ones, such as a `200` with an error in the body or a `400` for every error.
+- Business logic isolated from the rest of the code (`TraceStateMachine`).
+- Concrete classes whenever possible.
+- Spring facilities, such as controlling the rollback with exceptions (`noRollbackFor`).
+
+The main challenges were:
+
+- Trusting that the Hurl tests are well implemented, since Hurl was new to me.
+- Thinking ahead about all the parts, and going back to review some decisions or wrong understandings. For example, it was not clear what to do when a trace is in `WAITING_OTHER_EVENT` and something else happens.
+
 # Data Model
 
 The schema lives in `docker/init-scripts/db/01-init-schema.sql`, inside `clarops_challenge_schema`. The tables have no relationship between them.
@@ -925,6 +941,8 @@ The challenge contract defines `POST /events` and `GET /traces/{traceId}/status`
 
 When an event is accepted, `POST /events` returns `200 OK` with the same body as `GET /traces/{traceId}/status`, showing the trace state after the event.
 
+HTTP recommends `201 Created` with a `Location` header when a `POST` creates a resource ([RFC 9110, section 9.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.3)), but this is a guide (`SHOULD`), not a rule. Returning the trace lets the client see what was persisted, such as the deadline the service calculated from the time it received the event (`nextExpectedBefore`).
+
 ## Columns of `trace_state`
 
 - `next_expected_before` stores the deadline (time the event was received plus `nextEventTtlSeconds`) instead of the receipt time and the TTL. The expiration check becomes a single comparison with the current time.
@@ -978,6 +996,10 @@ The dates in the response are truncated to seconds, as in the examples of this d
 
 An event with result `ERROR` that is not final leaves the trace in an inconsistent state, with or without a next expected event, so further events get `409 Conflict` and are not counted (answers 7 and 11). A trace that waits for an event with a deadline still expires: after the deadline, its status is `TTL_EXPIRED_FOR_EVENT`, like any other waiting trace.
 
+## Concurrent events of a trace use a pessimistic lock
+
+Answer 9 uses a pessimistic lock (`SELECT ... FOR UPDATE`) instead of optimistic locking with a version column, because we expect more writes than reads. Every event updates the row of its trace: with optimistic locking, one of two concurrent events of the same trace would fail and need a retry; with the pessimistic lock, the second event waits for the first one.
+
 ## Two first events of the same trace are handled with `ON CONFLICT DO NOTHING`
 
 The challenge doesn't say what happens when two first events of the same trace arrive at the same time. When the service creates a trace, it uses `ON CONFLICT DO NOTHING`, so only one of the two events creates it and becomes the first event. The other one waits and is then handled as the next event of the trace, with the same rules as any later event, so it may be rejected with `409 Conflict`. No automated test covers this due the fact that we area avoiding tests when elements run in parallel for sake of simplicity.
@@ -994,7 +1016,7 @@ A summary of the trade-offs recorded in the decisions and answers above.
 - The TTL counts from the time the service receives the event. There is no need to synchronize the clocks of different services, and the deadline depends on when the event reaches the service (answer 4).
 - A completed trace rejects new events with 409, so the service doesn't need to handle events out of order (answer 5).
 - An event with result `ERROR` leaves the trace inconsistent, and the trace accepts no more events (answers 7 and 11).
-- The trace row is locked with `SELECT ... FOR UPDATE`, so concurrent requests for the same trace run one at a time (answer 9), and two first events of the same trace are handled with `ON CONFLICT DO NOTHING`. For the sake of simplicity, these concurrent scenarios have no automated test.
+- The trace row is locked with `SELECT ... FOR UPDATE` instead of optimistic locking, because more writes than reads are expected, so concurrent requests for the same trace run one at a time (answer 9), and two first events of the same trace are handled with `ON CONFLICT DO NOTHING`. For the sake of simplicity, these concurrent scenarios have no automated test.
 - The status is a `CHAR(1)` column with a `CHECK` constraint instead of an auxiliary table. Each request avoids a join, and the meaning of the codes lives in the DDL and in the Java enum.
 - Services are concrete classes, with no interfaces. There is a single implementation of each one, so an interface would add complexity with no gain.
 - Events larger than 1MB are rejected with 413 and not counted (answer 13), and the text fields accept at most 255 characters, which also limits the payload size.

@@ -81,7 +81,7 @@ Reject request bodies larger than 1MB with 413, including requests without `Cont
 
 Expected outcome: `./mvnw clean spotless:apply verify` green and `hurl --test hurl/*.hurl` passing 100%
 
-## Task 6 - Create the documentation < We are here
+## Task 6 - Create the documentation
 
 Update the readme
 Add any needed

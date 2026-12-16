@@ -58,7 +58,7 @@ Notation:
 #### Rejected Suggestions
 
 - Splitting the plan into 10 smaller tasks up front: the development subtasks will be defined at the start of Task 5, after the data model and the tests are defined.
-- Time estimates per task: reason pending.
+- Time estimates per task: not needed, because the task only has to be finished.
 
 #### Corrections to the AI Output
 
@@ -108,7 +108,7 @@ Notation:
 
 #### Rejected Suggestions
 
-- Optimistic locking with a version column (answer 9): reason pending.
+- Optimistic locking with a version column (answer 9): a pessimistic lock is better, because more writes than reads are expected.
 - 422 for the same `eventId` with different content, based on the Idempotency-Key Internet-Draft: `eventId` is not an idempotency key, so the draft does not apply.
 - Storing the event history alongside the current state: this API doesn't need to provide historical data.
 
@@ -231,7 +231,7 @@ Notation:
 - Database constraints guarantee data consistency and keep anyone from updating a value wrongly.
 - The late-event update is committed before the 409 is returned, using a custom exception declared in `noRollbackFor`.
 - Endpoints are served without the `/api` prefix, as in the challenge contract.
-- `POST /events` returns 200 with the trace status: reason pending.
+- `POST /events` returns 200 with the trace status: the `201` with `Location` recommended for a created resource is a guide, not a rule, and returning the trace shows the user what was persisted (useful for the time the event was received).
 
 ### Task 4
 
@@ -410,8 +410,7 @@ Notation:
 > Verify if there is missing any documentation
 >
 >> Compared README.md, SETUP.md, TASKS.md and AI_USAGE.md with the required deliverables. Missing in README.md: how to run the Hurl tests (also absent from the SETUP.md prerequisites), the problem understanding, a trade-offs section, and the testing standard with the reason for each Hurl scenario. Out of date: the error table has no row for an event after an `ERROR` result (answers 7 and 11), and the decision "The implementation is divided into three parts" still describes the old checks of Task 5.2. In AI_USAGE.md: three "reason pending" items, and the unit test standard prompt only states the `@DisplayName` and `@Nested` structure.
-
-
+>
 > 1. Add how to run the tests
 > 2. What do you need to write the problem understanding?
 > 3. Create a section of trade-offs
@@ -421,3 +420,32 @@ Notation:
 > 7. Fix typos
 >
 >> Added "Running the Tests" to README.md (the gate, Hurl with the application on port 8080, the 3-second waits, `{{newUuid}}` and the fixed fixture traces) and Hurl to the SETUP.md prerequisites; a "Trade-offs" section that summarizes the trade-offs already recorded; a 409 row for an event after an `ERROR` result; the checks of each step in the decision "The implementation is divided into three parts"; and typo fixes in README.md, TASKS.md and the AI_USAGE.md notation. For the problem understanding and the test scenarios, listed what Claude needs from the human instead of writing them.
+
+### Task 7
+
+> Execute task 7
+>
+>> Reviewed the submission checklist of README.md. `./mvnw clean verify` failed the Spotless check on AI_USAGE.md (blank lines and the final newline), fixed with `spotless:apply`; after that it is green with 49 tests. In a clean environment (a throwaway PostgreSQL with the same image and the init script, and the application pointed to it), the init script created `health` and `trace_state`, `/api/health` answered, and `hurl --test hurl/*.hurl` passed all 18 files twice in a row with no error in the application log. Open items for the human: the problem understanding section, the three "reason pending" items, the unit test standard prompt, committing the formatting fix, and the submission itself (repository access and informing the reviewers).
+>
+> The reason items, do you need a reason? And what do you need about the problem understanding?
+>
+>> The three "reason pending" items need the human's reason: two rejected suggestions (time estimates, optimistic locking), which the challenge asks to explain, and the decision that `POST /events` returns 200. For the problem understanding, Claude asked who writes it, for the human's statement of the problem, and which assumptions to highlight.
+>
+> We don't need time estimates. This task is to be finished. Add it as something I didn't accept from you. In my opinion a pessimistic lock is better, because I expect more writes than reads. We can justify it in README.md too. The RFC for REST states that when we create a new element we should return `Location` and 201. However, this is only a guide, not a norm. I like to return the object, so the user has a good idea of what was persisted (this is useful for the `receivedAt` property).
+>
+>> Filled the three reasons in AI_USAGE.md. In README.md, added the decision "Concurrent events of a trace use a pessimistic lock", the reason to the trade-offs, and the reason to the decision "`POST /events` returns 200 with the trace status", citing RFC 9110, section 9.3.3, where `201` with `Location` is a `SHOULD`. Pointed out that the response has no `receivedAt` field: the receipt time is visible only through `nextExpectedBefore`, and only when there is a next expected event.
+
+#### Manual Decisions
+
+- Pessimistic lock instead of optimistic locking, because more writes than reads are expected.
+- `POST /events` returns 200 with the trace, because `201` with `Location` is a guide, and the body shows the client what was persisted.
+
+> I will add my consideration about the problem understanding and you format it. *[The human's text: the challenge is an event tracker with two endpoints, create the event and read the state; it is intentionally simple, to be done in less than one day; the standards applied (specific error codes instead of a 200 with an error or a 400 for everything, business logic isolated from the rest of the code, concrete classes when possible, Spring facilities such as controlling the rollback with exceptions); and the main challenges (trusting that the Hurl part is well implemented, since Hurl was new, and going back to review decisions or wrong understandings, such as what to do when the trace is in `WAITING_OTHER_EVENT` and something happens).]*
+>
+>> Added the "Problem Understanding" section to README.md, before "Data Model", with the human's text formatted into prose and two lists, typos fixed, and references to `TraceStateMachine` and `noRollbackFor` added to two of the standards.
+> /clear
+>
+> Check the checklist and see whether all the items were filled correctly *(translated from Portuguese)*
+>
+>> Checked the 11 items of the submission checklist and the required deliverables against the repository, with a subagent cross-checking README.md, AI_USAGE.md, TASKS.md, SETUP.md and the Hurl coverage. All items are met. `./mvnw clean spotless:apply verify` is green with 49 tests (32 in `TraceStateMachineTest`, 16 in `EventRequestTest`, 1 context test), and `hurl --test hurl/*.hurl` passed all 18 files (59 requests). `spotless:apply` put back the blank line after the Task 7 heading in TASKS.md that the last commit removed, so that change is not committed. Pointed out minor items: stale text in TASKS.md (Task 5 "I will delay until this task..."), "pending confirmation" left in the Task 5.2 answer of AI_USAGE.md, the decision heading "Use empty class instead of interface" (the classes are concrete), and small typos in the answers ("readme.md", "ttl").
+
