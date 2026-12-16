@@ -34,7 +34,7 @@ Human part: define the data model, review the AI work
 AI part: confirm if the requirements would be met the solution, generate the init script
 Expected outcome: A ER document with database schema in readme.md, examples of the output in readme.md, initialization script, update the Decisions section in README.md with the generated data model and reasons behind it
 
-## Task 4 - Generate test (unit and hurl tests) < We are here
+## Task 4 - Generate test (unit and hurl tests)
 
 Understand about hurl testing and technology
 Generate test definition
@@ -45,7 +45,7 @@ Human part: Define what need to be tested, review the generated test
 AI part: confirm if the requirements would be fixed by the solution
 Expected outcome: updating the Decisions section in README.md about the testing, all the prompts generated for the tests and a summary about the conversation, a set of tests written in junit and hurl (all failing)
 
-## Task 5 - Create the code to pass into the tests
+## Task 5 - Create the code to pass into the tests < We are here
 
 Create subtasks for development (I will delay until this task to define how we will do the development then I will update TASKS.md)
 Generate code
@@ -54,6 +54,32 @@ Guarantee that the requirements were filled
 AI part: generate the code
 Human part: review the code generated, re-write any needed part
 Expected outcome: a broken down plan with sub-tasks that will be used in this application, the code passing in all tests, any needed decision updated in the Decisions section in README.md
+
+### Task 5.1 - Implement TraceStateMachine
+
+Implement `start`, `apply` and `statusAt` following the answers and decisions in README.md
+No Spring and no database in this step
+
+Expected outcome: `./mvnw test -Dtest=TraceStateMachineTest` with the 32 unit tests passing
+
+### Task 5.2 - Create the POST /events endpoint
+
+Validate the request: `nextEventTtlSeconds` positive, text fields up to 255 characters, `finalEvent` optional with default `false`
+Read the trace row with `SELECT ... FOR UPDATE`
+Handle two first events of the same trace arriving at the same time (there is no row to lock yet), and check it by hand with parallel requests (no test covers it)
+Commit the `TTL_EXPIRED_FOR_EVENT` update before returning the 409 (`noRollbackFor`)
+Map the trace state to the response and return 200
+Return 400 for invalid requests
+
+Expected outcome: `EventRequestTest`, `hurl/invalid-request.hurl`, `hurl/repeated-event-flow.hurl` and `hurl/payload-at-limit.hurl` passing
+
+### Task 5.3 - Create the GET /traces/{traceId}/status endpoint and the 1MB limit
+
+Read the trace and calculate its status with `statusAt` and the current time
+Return 404 for an unknown `traceId`
+Reject request bodies larger than 1MB with 413, including requests without `Content-Length`
+
+Expected outcome: `./mvnw clean spotless:apply verify` green and `hurl --test hurl/*.hurl` passing 100%
 
 ## Task 6 - Create the documentation
 

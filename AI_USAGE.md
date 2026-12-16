@@ -292,3 +292,26 @@ Notation:
 > I've updated the answer 7. See if this changes the behavior of any test. If not, then implement a test to validate answer 7.
 >
 >> No existing test changed: none sends an event after an `ERROR` event that defines a next event. Added the unit test "Given a trace waiting after an event with result ERROR, when the expected event arrives before the deadline, then it is rejected and the trace is unchanged" and `hurl/error-result-flow.hurl` (`ERROR` with a next event gives `WAITING_OTHER_EVENT` with `ERROR`; the expected event gets 409; the `GET` shows the trace unchanged with `eventsReceived` 1). Open points: whether answer 7 also applies to an `ERROR` event with no next event, whether that trace still expires after the deadline, and the conflict with README "Expected Event Arrives".
+
+### Task 5
+
+> For the task 5. We will create three steps:
+> Implement the state machine, implement the POST API, then implement the GET API. Do you see a different approach?
+> At the end of each subtask, we will run the related tests and they must pass.
+>
+>> With "the tests must pass" at the end of each step, the POST step can't be closed: 14 of the 18 Hurl files also call `GET`, and Hurl stops a file at its first failure. Proposed instead: 5.1 the state machine and the `EventRequest` validation (all unit tests green); 5.2 `POST /events` and `GET /traces/{traceId}/status` together (every Hurl file except `payload-too-large.hurl`); 5.3 the 1MB limit (the whole Hurl suite).
+
+> We will follow my approach, however in step 2 only the four tests must pass (register it as a thing I didn't accept from you).
+> We will do it to make the tests related to the functionalities.
+
+#### Rejected Suggestions
+
+- Implementing `POST /events` and `GET /traces/{traceId}/status` in the same step, with the `EventRequest` validation in the state machine step and the 1MB limit as a separate last step: the human kept the three steps (state machine, POST, GET) so that the tests of each step are related to its functionality. In the POST step only four tests must pass.
+
+#### Manual Decisions
+
+- Task 5 is split into three steps: the state machine, `POST /events`, and `GET /traces/{traceId}/status`, and the related tests must pass at the end of each step.
+
+> Create subtasks in the tasks
+>
+>> Added Task 5.1 (`TraceStateMachine`, with the 32 unit tests passing), Task 5.2 (`POST /events`, with the request validation, the row lock, the first-event race checked by hand, the commit before the 409, and `EventRequestTest`, `invalid-request.hurl`, `repeated-event-flow.hurl` and `payload-at-limit.hurl` passing) and Task 5.3 (`GET /traces/{traceId}/status`, the 404 and the 1MB limit, with the gate green and the whole Hurl suite passing) to TASKS.md. The four tests of Task 5.2 are Claude's reading of the human's "only the four tests must pass", pending confirmation.
