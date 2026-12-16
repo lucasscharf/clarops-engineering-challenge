@@ -314,8 +314,7 @@ Notation:
 > Create subtasks in the tasks
 >
 >> Added Task 5.1 (`TraceStateMachine`, with the 32 unit tests passing), Task 5.2 (`POST /events`, with the request validation, the row lock, the first-event race checked by hand, the commit before the 409, and `EventRequestTest`, `invalid-request.hurl`, `repeated-event-flow.hurl` and `payload-at-limit.hurl` passing) and Task 5.3 (`GET /traces/{traceId}/status`, the 404 and the 1MB limit, with the gate green and the whole Hurl suite passing) to TASKS.md. The four tests of Task 5.2 are Claude's reading of the human's "only the four tests must pass", pending confirmation.
-
-
+>
 > Implement task 5.1, ask me questions if needed
 >
 >> Asked two questions before writing the code. (1) After an `ERROR` event with a next event, does the trace still expire after the deadline? (2) Does an `ERROR` event with no next event also make further events get 409?
@@ -333,3 +332,48 @@ Notation:
 #### Parts Generated or Assisted by AI
 
 - `TraceStateMachine` (Task 5.1).
+
+> Lets implement task 5.2
+>
+>> Implemented `TraceService.registerEvent`: it reads the trace row with `SELECT ... FOR UPDATE`; for a new trace it inserts the row with `INSERT ... ON CONFLICT (trace_id) DO NOTHING` and, when a concurrent first event won, locks and updates the row that one created. `EventRequest` got `@Positive` on the TTL, `@Size(max = 255)` on the text fields, and `finalEvent` as `Boolean` with default false, because Jackson 3 rejects a missing primitive. `./mvnw clean spotless:apply verify` is green with 49 tests, and `invalid-request.hurl`, `repeated-event-flow.hurl` and `payload-at-limit.hurl` pass. Checked by hand: 20 parallel first events of one trace all got 200 and the row counts 20; a late event got 409 and the row stayed `E` with result `ERROR`; a next event without a TTL is stored with no deadline. `payload-too-large.hurl` was not run: without the 1MB limit it would create the trace of its fixture, and its final `GET` expecting 404 would fail in Task 5.3.
+
+#### Parts Generated or Assisted by AI
+
+- `TraceService.registerEvent`, the `ON CONFLICT` insert in `TraceStateRepository`, and the validation in `EventRequest` (Task 5.2).
+
+> Did this come from a decision? *[quoting the comment on the `ON CONFLICT` insert in `TraceStateRepository`]*
+>
+>> No. Answer 9 decides only the `SELECT ... FOR UPDATE` lock, and Task 5.2 in TASKS.md, written by Claude, names the problem of two first events with no row to lock. `INSERT ... ON CONFLICT DO NOTHING` was Claude's own choice during the implementation, and README.md has no decision about it.
+>
+> What do the docs say about two starters?
+>
+>> Nothing direct. The challenge only says the first event creates the trace state (README "First Event"). Answer 9 states the goal for any concurrent requests of the same trace (one at a time, never deciding on the same state), but its mechanism, `SELECT ... FOR UPDATE`, needs an existing row. Which of two first events counts as the first one, and how the other is handled, is not documented.
+>
+> Let's record the do nothing as a decision.
+>
+>> Added the decision "Two first events of the same trace are handled with `ON CONFLICT DO NOTHING`": the gap in the documents, how the second insert waits and is applied as a later event, which event counts as the first one, and the manual check with 20 parallel requests.
+
+#### Accepted Suggestions
+
+- `INSERT ... ON CONFLICT (trace_id) DO NOTHING` for two first events of the same trace, recorded as a decision in README.md.
+
+> Make the answer less technical and with fewer implementation details.
+>
+>> Rewrote the decision "Two first events of the same trace are handled with `ON CONFLICT DO NOTHING`" in plain terms: only one of the two events creates the trace, the other is handled as the next event and may get 409, and the behavior was checked by hand with 20 simultaneous first events.
+
+#### Corrections to the AI Output
+
+- The decision on two first events was too technical; the human asked for less implementation detail.
+
+> Can we create an automated test to cover this scenario?
+>
+>> Yes, with limits. Hurl runs files in parallel in test mode, but the files can't share a captured `traceId` or guarantee that the requests overlap, so it would be a weak test. The reliable option is a Spring integration test against the real PostgreSQL that starts 20 first events of one trace at the same moment and checks that none fails and the trace counts 20; even so, a race can only be made very likely, not certain. It goes against the decisions "No test covers concurrent requests" and "the integration tests use Hurl", so it waits for the human's approval.
+
+
+> Add as a decision in README.md that we won't use Spring integration tests to test concurrent scenarios, for the sake of simplicity
+>
+>> Replaced the decision "No test covers concurrent requests" with "Concurrent scenarios are not tested with Spring integration tests", which states the reason and covers both the lock of answer 9 and two first events of the same trace.
+
+#### Rejected Suggestions
+
+- A Spring integration test sending 20 parallel first events of one trace: rejected for the sake of simplicity.

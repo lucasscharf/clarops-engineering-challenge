@@ -920,9 +920,9 @@ When an event is accepted, `POST /events` returns `200 OK` with the same body as
 
 An event with `finalEvent = true` that also sends `nextExpectedEvent` or `nextEventTtlSeconds` is accepted. The trace is marked as `COMPLETED`, as the challenge requires for any final event, and the next expected event and its deadline are dropped, so the trace doesn't look like it is still waiting for something.
 
-## No test covers concurrent requests
+## Concurrent scenarios are not tested with Spring integration tests
 
-The `SELECT ... FOR UPDATE` lock (answer 9) is not covered by tests. Testing it would need a Spring integration test sending parallel requests, which this project doesn't have, and Hurl runs the requests of a file one after the other.
+For the sake of simplicity, we won't use Spring integration tests to test concurrent scenarios: the `SELECT ... FOR UPDATE` lock (answer 9) and two first events of the same trace arriving at the same time. These scenarios have no automated test, because Hurl runs the requests of a file one after the other and can't make requests of the same trace overlap.
 
 ## `nextEventTtlSeconds` must be positive
 
@@ -955,6 +955,10 @@ The service stores the dates in UTC (answer 12) and returns them in UTC: an `occ
 ## A trace with an `ERROR` result accepts no more events, but still expires
 
 An event with result `ERROR` that is not final leaves the trace in an inconsistent state, with or without a next expected event, so further events get `409 Conflict` and are not counted (answers 7 and 11). A trace that waits for an event with a deadline still expires: after the deadline, its status is `TTL_EXPIRED_FOR_EVENT`, like any other waiting trace.
+
+## Two first events of the same trace are handled with `ON CONFLICT DO NOTHING`
+
+The challenge doesn't say what happens when two first events of the same trace arrive at the same time. When the service creates a trace, it uses `ON CONFLICT DO NOTHING`, so only one of the two events creates it and becomes the first event. The other one waits and is then handled as the next event of the trace, with the same rules as any later event, so it may be rejected with `409 Conflict`. No automated test covers this due the fact that we area avoiding tests when elements run in parallel for sake of simplicity.
 
 ## The implementation is divided into three parts
 
