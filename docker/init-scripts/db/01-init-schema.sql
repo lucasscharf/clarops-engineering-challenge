@@ -66,9 +66,5 @@ CREATE
       CONSTRAINT trace_state_deadline_needs_event_check CHECK(
         next_expected_before IS NULL
         OR next_expected_event IS NOT NULL
-      ),
-      CONSTRAINT trace_state_waiting_needs_event_check CHECK(
-        status <> 'W'
-        OR next_expected_event IS NOT NULL
       )
     );

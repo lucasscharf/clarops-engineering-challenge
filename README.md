@@ -716,7 +716,7 @@ erDiagram
         boolean success "NOT NULL, false when result = ERROR"
         timestamptz occurred_at "NOT NULL, occurredAt of the last event"
         char status "CHAR(1), NOT NULL, S W E or C"
-        varchar next_expected_event "VARCHAR(255), required when status = W or next_expected_before is set"
+        varchar next_expected_event "VARCHAR(255), required when next_expected_before is set"
         timestamptz next_expected_before "receivedAt + nextEventTtlSeconds"
         bigint events_received "NOT NULL, DEFAULT 0, >= 0"
     }
@@ -836,14 +836,14 @@ If `RULES_EVALUATED` arrives after the deadline, `POST /events` returns `409 Con
 
 ## Errors
 
-|                               Case                               |        Response         |
-|------------------------------------------------------------------|-------------------------|
-| Event name different from `nextExpectedEvent` (answer 2)         | `409 Conflict`          |
-| Expected event after the deadline (answers 3 and 14)             | `409 Conflict`          |
-| Event for a `COMPLETED` trace (answer 5)                         | `409 Conflict`          |
-| Missing required field or `result` outside `SUCCESS` and `ERROR` | `400 Bad Request`       |
-| Request body larger than 1MB (answer 13)                         | `413 Content Too Large` |
-| `GET` for an unknown `traceId` (answer 10)                       | `404 Not Found`         |
+|                                                                            Case                                                                            |        Response         |
+|------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------|
+| Event name different from `nextExpectedEvent` (answer 2)                                                                                                   | `409 Conflict`          |
+| Any event after the deadline, or for an expired trace (answers 3, 14 and 15)                                                                               | `409 Conflict`          |
+| Event for a `COMPLETED` trace (answer 5)                                                                                                                   | `409 Conflict`          |
+| Missing required field, `result` outside `SUCCESS` and `ERROR`, `occurredAt` without offset, text field over 255 characters, or `nextEventTtlSeconds` <= 0 | `400 Bad Request`       |
+| Request body larger than 1MB (answer 13)                                                                                                                   | `413 Content Too Large` |
+| `GET` for an unknown `traceId` (answer 10)                                                                                                                 | `404 Not Found`         |
 
 Error bodies use the Spring Boot default format:
 
@@ -874,6 +874,8 @@ Both `POST /events` and `GET /traces/{traceId}/status` read a single row of `tra
 
 This challenge didn't define the limits so I defined a value that is reasonable. Datadog limit is 1MB (https://docs.datadoghq.com/logs/log_collection/?tab=host).
 
+The limit is 2^20 bytes and applies to `POST /events`. A request without `Content-Length` (chunked) is read up to one byte past the limit, so it is also rejected with `413 Content Too Large` before the JSON is parsed.
+
 ## Only the current state of each trace is stored
 
 This API doesn't need to provide historical data, so we don't save every received event. Each trace has a single row with its most recent information, which is enough to answer `GET /traces/{traceId}/status` and to validate the next event.
@@ -889,7 +891,7 @@ The trace status is a `CHAR(1)` column (`S` = `STARTED`, `W` = `WAITING_OTHER_EV
 
 ## Data consistency is enforced by database constraints
 
-We opted for constraints in the database (`NOT NULL`, `CHECK` on the status, on `events_received`, and on the expected event when there is a deadline or the trace is waiting) to guarantee the data consistency and to keep anyone from updating a value wrongly, even outside the application.
+We opted for constraints in the database (`NOT NULL`, `CHECK` on the status, on `events_received`, and on the expected event when there is a deadline) to guarantee the data consistency and to keep anyone from updating a value wrongly, even outside the application.
 
 ## The late-event update is committed before the 409 is returned
 
@@ -914,6 +916,46 @@ When an event is accepted, `POST /events` returns `200 OK` with the same body as
 - `events_received` is a counter of the accepted events, because the events themselves are not stored.
 - `metadata` is not stored (answer 8).
 
+## A final event ignores the next expected event
+
+An event with `finalEvent = true` that also sends `nextExpectedEvent` or `nextEventTtlSeconds` is accepted. The trace is marked as `COMPLETED`, as the challenge requires for any final event, and the next expected event and its deadline are dropped, so the trace doesn't look like it is still waiting for something.
+
+## No test covers concurrent requests
+
+The `SELECT ... FOR UPDATE` lock (answer 9) is not covered by tests. Testing it would need a Spring integration test sending parallel requests, which this project doesn't have, and Hurl runs the requests of a file one after the other.
+
+## `nextEventTtlSeconds` must be positive
+
+A request with `nextEventTtlSeconds` equal to zero or negative gets `400 Bad Request`. The TTL counts from the time the event is received and is exclusive (answers 4 and 14), so a TTL of zero would create a trace that is already expired, and a negative one a deadline in the past.
+
+## `WAITING_OTHER_EVENT` also covers a trace with no expected event
+
+This is an ambiguity of the challenge document: it defines `STARTED` only for the first event ("The first event was received, but there is no next expected event defined and the flow is not completed") and doesn't say which status a later event leads to when it has no `nextExpectedEvent` and is not final. We decided that `WAITING_OTHER_EVENT` also covers this case, with `nextExpectedEvent` null: the trace waits for any other event, has no deadline and never expires.
+
+## Text fields are limited to 255 characters
+
+`traceId`, `eventName` and `nextExpectedEvent` accept at most 255 characters, the size of their `VARCHAR(255)` columns. A longer value gets `400 Bad Request` instead of a database error. The reason behind it is to limit the payload size (work well with the limit on payload size).
+
+## `occurredAt` must have a time zone offset
+
+An `occurredAt` without an offset, such as `2026-06-15T10:00:00`, gets `400 Bad Request`. Without the offset the instant is ambiguous, and the service stores dates in UTC (answer 12).
+
+## A TTL without a next expected event is accepted
+
+An event with `nextEventTtlSeconds` and no `nextExpectedEvent` is valid. With no expected event there is nothing to wait for, so the TTL is ignored: `nextExpectedBefore` stays null, and the status follows answer 11 (`STARTED` for the first event, `WAITING_OTHER_EVENT` for a later one). The database also requires an expected event when there is a deadline (`trace_state_deadline_needs_event_check`).
+
+## An expired trace rejects every event with 409
+
+After the deadline, any event for the trace gets `409 Conflict`, whether it is the expected event or not, so answer 2 applies only before the deadline. The first of these events records the expiration: status `TTL_EXPIRED_FOR_EVENT` and result `ERROR` (answers 3 and 15). Every later event for the expired trace also gets `409 Conflict`, and the trace doesn't change.
+
+## Dates are returned in UTC
+
+The service stores the dates in UTC (answer 12) and returns them in UTC: an `occurredAt` of `2026-06-15T07:00:00-03:00` is returned as the `lastEventOccurredAt` `2026-06-15T10:00:00Z`.
+
+## The implementation is divided into three parts
+
+The implementation (Task 5 in `TASKS.md`) is divided into three parts to make it easier to validate the outcome of each one: `TraceStateMachine`, checked by the unit tests; `POST /events`, checked by the Hurl requests on that endpoint; and `GET /traces/{traceId}/status` with the 1MB limit, checked by the whole Hurl suite and `./mvnw verify`.
+
 # Answers
 
 1. What should happen if the same `eventId` is received more than once?
@@ -935,7 +977,7 @@ When an event is accepted, `POST /events` returns `200 OK` with the same body as
    The spec in readme.md says "If the event is marked as final, the trace should move to `COMPLETED`." So we will handle it as a final event moving the state to final and not receiving any more events.
 
 7. What should happen if an event with `result = ERROR` defines a next expected event?
-   The status remains "status": "WAITING_OTHER_EVENT", but the "lastEventResult": "ERROR",
+   The status remains "status": "WAITING_OTHER_EVENT", but the "lastEventResult": "ERROR". Further events events send to this endpoint should return 409 and not increase `eventsReceived` since we are already in a inconsistent state.
 
 8. Should `metadata` be stored as JSON, structured columns, or ignored?
    Since our focus is to only answer the API of status then we will ignore the `metadata`. However, if we would store all data we would store it as plain json if we didn't need to do any kind of filter on this data.
@@ -955,7 +997,7 @@ When an event is accepted, `POST /events` returns `200 OK` with the same body as
     Persist the data with UTC and only add timezone when needed to avoid those situations.
 
 13. What to do if the event is bigger than 1MB
-    We will return a status error 413 and not count the event in `eventCount`.
+    We will return a status error 413 and not count the event in `eventsReceived`.
 
 14. What will happen if an event is received at the same instant that ttl is expired?
     The ttl is exclusive, meaning that the event won't be accepted and the state is an error

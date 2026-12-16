@@ -233,3 +233,62 @@ Notation:
 - Endpoints are served without the `/api` prefix, as in the challenge contract.
 - `POST /events` returns 200 with the trace status: reason pending.
 
+### Task 4
+
+> I've updated the README.md with some decisions and discovery. Lets discuss the testings.
+> What tests do we need to implement?
+>
+>> Proposed unit tests for `TraceStateMachine` (`start`, `apply` and `statusAt`, including the exact deadline instant of answer 14, which only a unit test can control) and for the Bean Validation rules of `EventRequest`, and Hurl files for the four flows required by the challenge plus each answer or decision that changes the API response. To make the tests more assertive: assert every field of each response, follow each 409 with a `GET` showing what changed or not, send an event without `finalEvent` (the contract makes it optional, and `boolean finalEvent` makes Jackson 3 reject it with 400), check that `occurredAt` in another offset is returned in UTC, and check with a `GET` that a 413 event creates no trace. Also pointed out that the README now says the 1MB limit is 2^30 bytes, which is 1 GiB.
+>
+> For the tests you defined, is there any scenario that isn't defined by the behavior in README or vice versa?
+>
+>> Tests without a defined behavior: a `nextEventTtlSeconds` without `nextExpectedEvent` (undefined, and the database rejects a deadline without an expected event); an event on a trace already stored as `TTL_EXPIRED_FOR_EVENT` (only implied by answer 15); `occurredAt` returned in UTC (answer 12 is about storage; the examples only show UTC). Behaviors without a test: answer 15 for an unexpected event after the deadline; `lastEventResult` staying `SUCCESS` on a trace that expired with no late event (API example); the 1MB boundary and chunked requests; `metadata` accepted and ignored (answer 8); the Spring Boot error body; `/api/health`.
+>
+> Create missing tests.
+> 1. An event with TTL without next event is a valid one (add it to the decisions).
+> 2. Update the decisions to make it clear that the return is a 409.
+> 3. Use UTC.
+>
+> About missing tests:
+> 1. Add this scenario
+> 2. Add this scenario
+> 3. Fix it
+> 4. Add this scenario
+> 5. It is not necessary
+> 6. It is not necessary
+> (mark the not necessary tests as decisions I didn't accept)
+>
+> For unit tests, use @DisplayName + BDD to describe the test names, use a single file for TraceStateMachine with @Nested for each method.
+> Use Hurl to create the integration tests.
+>
+>> Added the decisions "A TTL without a next expected event is accepted" (the TTL is ignored, since there is nothing to wait for and the database requires an expected event for a deadline), "An expired trace rejects every event with 409" (answer 2 applies only before the deadline) and "Dates are returned in UTC", and changed the 409 row of the error table. Wrote `TraceStateMachineTest` with one `@Nested` class per method (`start` 8 tests, `apply` 15, `statusAt` 8), each test comparing every field of the resulting state with the expected one, and `EventRequestTest` for the Bean Validation rules (16 cases, with the 255 and 256 character and TTL 0 and 1 boundaries). Wrote 17 Hurl files that assert every field of each response and follow each 409 with a `GET`, plus two fixtures of exactly 1,048,576 and 1,048,577 bytes; the payload files send each body with `Content-Length` and chunked (checked that Hurl sends a chunked body when the `Transfer-Encoding: chunked` header is set). `hurlfmt --check` accepts every file. As expected before Task 5, the state machine tests fail with `UnsupportedOperationException`, and the 5 TTL and length cases of `EventRequestTest` fail because the annotations don't exist yet.
+
+#### Manual Decisions
+
+- An event with a TTL and no next expected event is valid.
+- An expired trace rejects every event with 409.
+- Dates are returned in UTC.
+- Unit tests use `@DisplayName` with a BDD description, and `TraceStateMachineTest` is a single file with one `@Nested` class per method; the integration tests use Hurl.
+
+#### Accepted Suggestions
+
+- Tests for an unexpected event after the deadline, for the `SUCCESS` result of a trace that expired with no late event, for the 1MB boundary and chunked requests, and for `metadata` being ignored.
+
+#### Rejected Suggestions
+
+- A test for the Spring Boot error body: the human considered it not necessary.
+- A test for `/api/health`: the human considered it not necessary.
+
+#### Parts Generated or Assisted by AI
+
+- `src/test/java/com/clara/challenge/trace/TraceStateMachineTest.java` and `EventRequestTest.java`.
+- The Hurl files in `hurl/` and the fixtures in `hurl/fixtures/`.
+
+> Were all the gaps between the README and the tests implemented (or marked as not to be done)? *(translated from Portuguese)*
+>
+>> Yes: the three undefined behaviors became decisions with unit and Hurl tests, four missing tests were added, and the error body and `/api/health` tests are recorded as rejected suggestions. Concurrency stays out by the decision "No test covers concurrent requests". Two behaviors are checked only by unit tests: the event at the exact deadline instant (answer 14) and an `ERROR` result with a next event (answer 7).
+
+
+> I've updated the answer 7. See if this changes the behavior of any test. If not, then implement a test to validate answer 7.
+>
+>> No existing test changed: none sends an event after an `ERROR` event that defines a next event. Added the unit test "Given a trace waiting after an event with result ERROR, when the expected event arrives before the deadline, then it is rejected and the trace is unchanged" and `hurl/error-result-flow.hurl` (`ERROR` with a next event gives `WAITING_OTHER_EVENT` with `ERROR`; the expected event gets 409; the `GET` shows the trace unchanged with `eventsReceived` 1). Open points: whether answer 7 also applies to an `ERROR` event with no next event, whether that trace still expires after the deadline, and the conflict with README "Expected Event Arrives".
