@@ -17,24 +17,24 @@ Expected outcome: TASKS.md filled, CLAUDE.md filled (alongside any needed harnes
 
 ## Task 2 - Answer open questions
 
-There are some questions that need to be answered in the README.md, need to answer them
+There are some questions that need to be answered in the README.md, need to answer them (ok)
 In this step other questions that would rise should be answered (ok)
 
 Human part: Define the approach to answer the questions
 AI part: challenge the human about the answer
 Expected outcome: the Decisions section in README.md filled with the answers
 
-## Task 3 - Define the data model < We are here
+## Task 3 - Define the data model
 
-Both API data model and database model
-Define the DDL for the data model and include the initialization script inside the `docker/init-scripts/db/` folder.
-Generate the empty classes for testing
+Both API data model and database model (ok)
+Define the DDL for the data model and include the initialization script inside the `docker/init-scripts/db/` folder. (ok)
+Generate the empty classes for testing (ok)
 
 Human part: define the data model, review the AI work
 AI part: confirm if the requirements would be met the solution, generate the init script
 Expected outcome: A ER document with database schema in readme.md, examples of the output in readme.md, initialization script, update the Decisions section in README.md with the generated data model and reasons behind it
 
-## Task 4 - Generate test (unit and hurl tests)
+## Task 4 - Generate test (unit and hurl tests) < We are here
 
 Understand about hurl testing and technology
 Generate test definition

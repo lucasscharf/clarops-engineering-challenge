@@ -11,7 +11,8 @@ public class HealthController {
 
   private final HealthService healthService;
 
-  @GetMapping("/health")
+  // Keeps the documented /api/health path after the /api context path was removed.
+  @GetMapping("/api/health")
   public String index() {
     return healthService.getMessage();
   }

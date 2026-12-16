@@ -66,28 +66,27 @@ Notation:
 - When asked to fix the numbering, the CLAUDE.md name and the typos in TASKS.md, Claude also reworded sentences and rewrote the documentation task. I reverted the change and repeated the request limited to those three items.
 - Added **Important** notes in the claude.md
 
-
 ### Task 2
 
 > I've answered the questions in README.md see if I missed something or if there is some kind of the improvement that I could do to the answers (focus on seeing any kind of missing gap)
 >
 >> Main gaps: answer 9 is a read-then-write race between concurrent requests for the same trace, so it needs a database guarantee (row lock, version column or unique constraint); answers 1-3 leave 400 or 409 open; answer 7 says `lastEventResult` is `SUCCESS` for an `ERROR` event; answer 11 is incomplete; no decision yet for partial TTL input, `finalEvent` together with `nextExpectedEvent`, whether `TTL_EXPIRED_FOR_EVENT` is terminal, the deadline boundary, input validation and the error body, whether rejected events are stored, the order of the checks (duplicate before state), and the `/api` context path.
-
+>
 > 9. we will use a select with lock approach
-> About answer 1: confirm the RFC 9110 the best approach (bring the link to the rfc)
-> Also, fix typos
+>    About answer 1: confirm the RFC 9110 the best approach (bring the link to the rfc)
+>    Also, fix typos
 >
 >> RFC 9110 has no rule for a repeated POST. 200 for an identical repeat fits Section 15.3.1. For the same `eventId` with different content, the closest specification is the Idempotency-Key Internet-Draft, which recommends 422; 409 is defensible under Section 15.5.10. With `SELECT ... FOR UPDATE` in Read Committed, the locked row must be one that every event updates (a trace state row), because rows inserted by the other transaction are not seen; the first event of a trace has no row to lock.
-
+>
 > The event_id is not a idempotency-key. This draft is not used (add it to the points I not followed your instructions)
 > For answer 9, we will have the table with the most recent info. Also, lets add to the decisions that this API doesn't need to provide the historical data and that's why we aren't saving all data
 >
 >> With only the current state stored, duplicates can be detected only for the latest event of a trace: a repeat of an older event is treated as a new event. `eventsReceived` needs a counter in the trace row, only the latest metadata is kept, and the `receivedAt` index decision no longer applies.
-
+>
 > Any of our answer and decisions were contradictory?
 >
 >> Contradictions found: a repeat of the latest event gets 200 under answer 1 and 409 under answers 2, 3, 5 and 14, so the order of the checks must be defined; answer 1 compares with "the value saved", but the storage decision keeps only what the status endpoint needs and answer 8 ignores `metadata`; the index decision still describes a search for the latest event among many, while each trace now has a single row; answers 13 and 15 talk about persisted events, but events are no longer persisted; the storage decision title says only the GET endpoint is answered.
-
+>
 > Is there any requirement saying about what I need to persist in POST /events?
 >
 >> No. The README requires creating the trace state on the first event and leaves event history, current state or both as the candidate's decision, with ignoring `metadata` as an explicit option. "Persist the received event" appears only in the example task list, which the README says can be replaced.
@@ -117,3 +116,120 @@ Notation:
 
 - The answers to the open questions in the Answers section of README.md.
 - Only the current state of each trace is stored, in one row per trace.
+
+### Task 3
+
+> The endpoints: *[README excerpts: the `POST /events` contract, the `GET /traces/{traceId}/status` endpoint and its example response]*
+>
+> We will have an auxiliary table with status id_status: *[README excerpt: the trace statuses table]*
+>
+> We will have a table event_status:
+>
+> |         Field         |   Type   |     Required     |
+> |-----------------------|----------|------------------|
+> | `traceId`             | string   | Yes, PK          |
+> | `lastEventName`       | string   | Yes              |
+> | `success`             | boolean  | Yes, default yes |
+> | `occurredAt`          | datetime | Yes              |
+> | `receivedAt`          | datetime | Yes              |
+> | `status`              | integer  | Yes, FK          |
+> | `nextExpectedEvent`   | string   | No               |
+> | `nextEventTtlSeconds` | number   | No               |
+> | `finalEvent`          | boolean  | Yes              |
+> | `eventsReceived`      | number   | Yes, default 0   |
+>
+> Verify if this approach fulfill our requirements
+>
+>> The model answers the status endpoint, but: there is no `lastEventId`, so answer 1 cannot detect duplicates; the stored `status` goes stale when the TTL expires, so `TTL_EXPIRED_FOR_EVENT` must be derived at read time; `finalEvent` duplicates `COMPLETED`; `occurredAt` is not needed by the endpoint nor the TTL (answer 4), against the storage decision; `success` should have no default because `result` is required; constraints and column types are still to define.
+>
+> 1. In answer 1, we will accept if a request repeats the event_id (mark this as a refusal)
+> 2. Update our answer to add that after the 409 we will update the status to TTL_EXPIRED_FOR_EVENT and the result to error
+> 3. Remove finalEvent field
+> 4. We will return occurredAt at endpoint. Add it as lastEventOccurredAt and add it to the decisions. This also could allow the user to see if the event is waiting for much time.
+> 5. Okay, remove
+> 6. Store nextExpectedBefore instead receivedAt+ttl
+> 7. Move to simple char and document that we didn't opted to auxiliary table to avoid unnecessary joins to each request.
+>    Lemme see how the table get after the changes
+>
+>> Updated table: `traceId` (PK), `lastEventName`, `success`, `occurredAt`, `status` (text with `CHECK`), `nextExpectedEvent`, `nextExpectedBefore`, `eventsReceived`.
+>
+> Create the ddl.
+> Name the table trace_state. Use snake case. Use docker/init-scripts/db/01-init-schema.sql file (we will recreate the docker)
+> Use default fields (varchar, bigint, char, boolean) for the fields
+>
+> Confirm if item 2 is wrong now.
+>
+>> Added `trace_state` to `01-init-schema.sql` and validated it in a throwaway PostgreSQL 15 container. The status column is `VARCHAR(32)` instead of `CHAR`, because `CHAR(n)` pads values with spaces; dates use `TIMESTAMPTZ`; two extra checks: a deadline needs an expected event, and `WAITING_OTHER_EVENT` needs an expected event. Answer 3 is still wrong: README.md:137 defines `COMPLETED` only through `finalEvent = true`, and README.md:136 and 205-208 require `TTL_EXPIRED_FOR_EVENT` when the expected event did not arrive in time.
+>
+> status is only a char(1) and will be mapped as enum in Java. The constraint might continue but use only a single char.
+> add to the decisions that we opted to constraints in the database in order to guarantee the data consistency and avoid someone to update some value wrongly
+>
+>> Status changed to `CHAR(1)` with codes `S`, `W`, `E` and `C`, keeping the `CHECK` constraints; both decisions added to README.md.
+>
+> - Expiry with no late event: if the late event never arrives, the row stays W. GET still has to compare next_expected_before with the current time to report TTL_EXPIRED_FOR_EVENT > is not a problem according to README.md
+> - Answer 15 says rejected events aren't saved, but this 409 updates the trace row. It should say which fields change > updated the text
+> - For Task 5: in Spring, an exception thrown to return the 409 inside a @Transactional method rolls back the update by default. The status change has to be committed before the 409 is returned > confirm if this is true. If it is then, add it as a decision
+>
+>> Confirmed in the Spring Framework reference ("Rolling Back a Declarative Transaction"): by default a transaction rolls back on `RuntimeException` and `Error`, not on checked exceptions; the project resolves Spring Framework 7.0.3. Added a decision: the service returns the rejection as a result and the controller maps it to 409 after the commit.
+>
+> We will go for customException and noRollbackFor... solution. Add it as something I refused from your initial approach
+>
+> We already have the API and the database, create the empty classes so we can create the tests, also create an ER diagram of our database (in Mermaid) and add it to README.md *(translated from Portuguese)*
+>
+>> Created the skeleton in `com.clara.challenge.trace`: request and response records, the `TraceState` entity, the repository with a `PESSIMISTIC_WRITE` lookup, `TraceStateMachine` (pure transition logic that receives the current time), `TraceService` with `noRollbackFor`, the controller, the 409 and 404 exceptions, and a `Clock` bean. Business methods throw `UnsupportedOperationException`. The status converter had to be implemented because Hibernate calls it at startup. Open: the `POST /events` response body and status code, and the `/api` context path.
+>
+> What is expected to be handled by TraceStateMachine?
+> TraceStatusConverter is not necessary, you might assign the code with @Enumerated(EnumType.STRING)
+> Add response examples to README.md *(this line translated from Portuguese)*
+>
+>> `TraceStateMachine` holds the transition rules without Spring or the database: `start` builds the state from the first event, `apply` validates and applies a later event (throwing the 409 cases), `statusAt` reports the status at a given instant, including the lazy TTL check. `@Enumerated(EnumType.STRING)` alone stores the constant name, which does not fit `CHAR(1)`; with JPA 3.2 `@EnumeratedValue` on the `code` field it stores `S`, `W`, `E` or `C`.
+>
+> Did we complete all the items of Task 3? *(translated from Portuguese)*
+>
+>> Done: DDL and init script, skeleton classes, ER diagram, response examples. Missing: the `POST /events` response and status code and the `/api` context path, which the examples assume; decisions explaining the column choices (`next_expected_before` instead of the TTL, no `finalEvent`, `success` as boolean, no `lastEventId` or `receivedAt`); the index decision and the storage decision titles are outdated.
+>
+> 1. the prefix is POST /events without /api; in case of success of POST /events we will return 200 with status of trace
+> 2. add the decisions we made about the columns in decisions
+> 3. fix outdated values
+>
+>> Removed the `/api` context path and mapped the health endpoint to `/api/health` so the documented path keeps working; added the decisions for the endpoint paths, the `POST /events` response and the `trace_state` columns; renamed the index and storage decisions.
+
+#### Parts Generated or Assisted by AI
+
+- Review of the data model against the requirements and the answers.
+- The `trace_state` DDL in `01-init-schema.sql`, validated in a throwaway PostgreSQL container.
+- The decisions text for the status column, database constraints and the late-event commit.
+- The skeleton classes in `com.clara.challenge.trace` and the Mermaid ER diagram in README.md.
+- The API examples in README.md.
+
+#### Accepted Suggestions
+
+- Remove `finalEvent`, because it repeats `status = COMPLETED`.
+- No default for `success`.
+- Store `nextExpectedBefore` instead of `receivedAt` and `nextEventTtlSeconds`.
+- Status as a text column with a `CHECK` constraint instead of an integer foreign key.
+- `CHECK` constraints requiring an expected event when there is a deadline or the trace is waiting.
+
+#### Rejected Suggestions
+
+- Store `lastEventId` to detect repeated events (answer 1): only the status is stored, so a repeated `eventId` is accepted as a normal event.
+- `VARCHAR(32)` with the full status names: the status is a `CHAR(1)` code mapped to a Java enum.
+- A custom JPA converter (`TraceStatusConverter`) for the status codes: I changed the definition to `@Enumerated(EnumType.STRING)` in the Java class, because the converter was not necessary. Claude kept the `CHAR(1)` codes with `@EnumeratedValue` on the enum `code` field.
+- The service returning the late-event rejection as a result, mapped to 409 by the controller: I chose a custom exception declared in `noRollbackFor` instead, to let Spring own the database operations and avoid handling them directly without need (reason translated from Portuguese).
+
+#### Corrections to the AI Output
+
+- Claude implemented a JPA `AttributeConverter` for the status codes. I pointed out that `@Enumerated(EnumType.STRING)` was enough; it was replaced by `@Enumerated(EnumType.STRING)` with `@EnumeratedValue` on the enum code.
+- The inline comments Claude added to the DDL were merged into the following lines by the Spotless SQL formatter, which broke the script. Claude moved them to the table header comment and validated the script again in a throwaway container.
+
+#### Manual Decisions
+
+- Data model: one `event_status` row per trace; the auxiliary status table was dropped to avoid a join on each request.
+- After the 409 for a late expected event, the trace becomes `TTL_EXPIRED_FOR_EVENT` with result `ERROR` (answer 3).
+- The status response returns `lastEventOccurredAt`, so the user can see how long the trace has been waiting.
+- Table named `trace_state`, snake_case columns, plain column types, created in `01-init-schema.sql`.
+- Database constraints guarantee data consistency and keep anyone from updating a value wrongly.
+- The late-event update is committed before the 409 is returned, using a custom exception declared in `noRollbackFor`.
+- Endpoints are served without the `/api` prefix, as in the challenge contract.
+- `POST /events` returns 200 with the trace status: reason pending.
+

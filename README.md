@@ -704,6 +704,158 @@ We are not looking for a perfect event-driven platform. We are looking for a sma
 
 --
 
+# Data Model
+
+The schema lives in `docker/init-scripts/db/01-init-schema.sql`, inside `clarops_challenge_schema`. The tables have no relationship between them.
+
+```mermaid
+erDiagram
+    trace_state {
+        varchar trace_id PK "VARCHAR(255)"
+        varchar last_event_name "VARCHAR(255), NOT NULL"
+        boolean success "NOT NULL, false when result = ERROR"
+        timestamptz occurred_at "NOT NULL, occurredAt of the last event"
+        char status "CHAR(1), NOT NULL, S W E or C"
+        varchar next_expected_event "VARCHAR(255), required when status = W or next_expected_before is set"
+        timestamptz next_expected_before "receivedAt + nextEventTtlSeconds"
+        bigint events_received "NOT NULL, DEFAULT 0, >= 0"
+    }
+    health {
+        bigserial id PK
+        varchar message "VARCHAR(255), NOT NULL"
+    }
+```
+
+Status codes: `S` = `STARTED`, `W` = `WAITING_OTHER_EVENT`, `E` = `TTL_EXPIRED_FOR_EVENT`, `C` = `COMPLETED`.
+
+# API Examples
+
+In the examples, the service receives each event one second after its `occurredAt`, and `nextExpectedBefore` is that receipt time plus `nextEventTtlSeconds` (answer 4).
+
+## Event that waits for another event
+
+`POST /events`
+
+```json
+{
+  "eventId": "evt-001",
+  "traceId": "trace-123",
+  "eventName": "APPLICATION_RECEIVED",
+  "result": "SUCCESS",
+  "occurredAt": "2026-06-15T10:00:00Z",
+  "nextExpectedEvent": "RULES_EVALUATED",
+  "nextEventTtlSeconds": 120,
+  "finalEvent": false,
+  "metadata": {
+    "country": "MX",
+    "entityId": "company-123"
+  }
+}
+```
+
+Response `200 OK`, the same body returned by `GET /traces/trace-123/status` before the deadline:
+
+```json
+{
+  "traceId": "trace-123",
+  "status": "WAITING_OTHER_EVENT",
+  "lastEventName": "APPLICATION_RECEIVED",
+  "lastEventResult": "SUCCESS",
+  "lastEventOccurredAt": "2026-06-15T10:00:00Z",
+  "nextExpectedEvent": "RULES_EVALUATED",
+  "nextExpectedBefore": "2026-06-15T10:02:01Z",
+  "eventsReceived": 1
+}
+```
+
+## Expected event that completes the flow
+
+`POST /events` before the deadline:
+
+```json
+{
+  "eventId": "evt-002",
+  "traceId": "trace-123",
+  "eventName": "RULES_EVALUATED",
+  "result": "ERROR",
+  "occurredAt": "2026-06-15T10:01:00Z",
+  "finalEvent": true
+}
+```
+
+Response `200 OK`:
+
+```json
+{
+  "traceId": "trace-123",
+  "status": "COMPLETED",
+  "lastEventName": "RULES_EVALUATED",
+  "lastEventResult": "ERROR",
+  "lastEventOccurredAt": "2026-06-15T10:01:00Z",
+  "nextExpectedEvent": null,
+  "nextExpectedBefore": null,
+  "eventsReceived": 2
+}
+```
+
+## Event without a next expected event
+
+`POST /events` with `"eventId": "evt-101"`, `"traceId": "trace-456"`, `"eventName": "APPLICATION_RECEIVED"`, `"result": "SUCCESS"`, `"occurredAt": "2026-06-15T11:00:00Z"` and no `nextExpectedEvent`. Response `200 OK`:
+
+```json
+{
+  "traceId": "trace-456",
+  "status": "STARTED",
+  "lastEventName": "APPLICATION_RECEIVED",
+  "lastEventResult": "SUCCESS",
+  "lastEventOccurredAt": "2026-06-15T11:00:00Z",
+  "nextExpectedEvent": null,
+  "nextExpectedBefore": null,
+  "eventsReceived": 1
+}
+```
+
+## Expected event that did not arrive in time
+
+`GET /traces/trace-789/status` after `nextExpectedBefore`, with no other event received. Response `200 OK`:
+
+```json
+{
+  "traceId": "trace-789",
+  "status": "TTL_EXPIRED_FOR_EVENT",
+  "lastEventName": "APPLICATION_RECEIVED",
+  "lastEventResult": "SUCCESS",
+  "lastEventOccurredAt": "2026-06-15T12:00:00Z",
+  "nextExpectedEvent": "RULES_EVALUATED",
+  "nextExpectedBefore": "2026-06-15T12:02:01Z",
+  "eventsReceived": 1
+}
+```
+
+If `RULES_EVALUATED` arrives after the deadline, `POST /events` returns `409 Conflict`, and the status keeps `TTL_EXPIRED_FOR_EVENT` with `lastEventResult` set to `ERROR` (answers 3 and 15).
+
+## Errors
+
+|                               Case                               |        Response         |
+|------------------------------------------------------------------|-------------------------|
+| Event name different from `nextExpectedEvent` (answer 2)         | `409 Conflict`          |
+| Expected event after the deadline (answers 3 and 14)             | `409 Conflict`          |
+| Event for a `COMPLETED` trace (answer 5)                         | `409 Conflict`          |
+| Missing required field or `result` outside `SUCCESS` and `ERROR` | `400 Bad Request`       |
+| Request body larger than 1MB (answer 13)                         | `413 Content Too Large` |
+| `GET` for an unknown `traceId` (answer 10)                       | `404 Not Found`         |
+
+Error bodies use the Spring Boot default format:
+
+```json
+{
+  "timestamp": "2026-06-15T10:05:00.000+00:00",
+  "status": 409,
+  "error": "Conflict",
+  "path": "/events"
+}
+```
+
 # Decisions
 
 ## Use empty class instead of interface
@@ -711,62 +863,103 @@ We are not looking for a perfect event-driven platform. We are looking for a sma
 Usually, I opt for interfaces when I have some kind of expectation to have more than a single implementation of the class. Since this project is meant to be simple, I don't see any gain in adding unnecessary complexity.
 
 ## Left the database password as CHANGE_ME
+
 The password isn't changed to run the application since the values are only for local usage. In a real case the image would access the password through a key vault.
 
-## A simple index is enough to keep the latest-event lookup cheap
-Both POST and GET API will need only to see the current state of the trace. Postgres is really efficient to deal with it with an index.
+## The primary key is the only index
+
+Both `POST /events` and `GET /traces/{traceId}/status` read a single row of `trace_state` by `trace_id`. The primary key index already makes this lookup cheap, so no other index is needed.
 
 ## We limited the size of the event to 1MB. Bigger events will receive error.
+
 This challenge didn't define the limits so I defined a value that is reasonable. Datadog limit is 1MB (https://docs.datadoghq.com/logs/log_collection/?tab=host).
 
-## We will only answer GET /traces/{traceId}/status endpoint
+## Only the current state of each trace is stored
+
 This API doesn't need to provide historical data, so we don't save every received event. Each trace has a single row with its most recent information, which is enough to answer `GET /traces/{traceId}/status` and to validate the next event.
 Also, we won't store any information that is not needed for this endpoint.
 
+## The status response returns `lastEventOccurredAt`
+
+The status response adds `lastEventOccurredAt`, the `occurredAt` of the last event received. It lets the user see how long the trace has been waiting since the last event happened.
+
+## The status is stored as a single character instead of an auxiliary table
+
+The trace status is a `CHAR(1)` column (`S` = `STARTED`, `W` = `WAITING_OTHER_EVENT`, `E` = `TTL_EXPIRED_FOR_EVENT`, `C` = `COMPLETED`), restricted to these four values by a `CHECK` constraint and mapped to an enum in Java. We didn't opt for an auxiliary status table to avoid an unnecessary join on each request.
+
+## Data consistency is enforced by database constraints
+
+We opted for constraints in the database (`NOT NULL`, `CHECK` on the status, on `events_received`, and on the expected event when there is a deadline or the trace is waiting) to guarantee the data consistency and to keep anyone from updating a value wrongly, even outside the application.
+
+## The late-event update is committed before the 409 is returned
+
+When the expected event arrives after the TTL (answer 3), the trace must stay updated to `TTL_EXPIRED_FOR_EVENT` with result `ERROR` even though the request is rejected. Spring rolls back a transaction when a `RuntimeException` leaves a `@Transactional` method, so the service throws a custom exception for this rejection and declares it in `noRollbackFor`. The transaction commits the update, and the exception is mapped to 409 - Conflict.
+
+## Endpoints are served without the `/api` prefix
+
+The challenge contract defines `POST /events` and `GET /traces/{traceId}/status`, so the `/api` context path was removed. The existing health endpoint keeps its documented path, `/api/health`.
+
+## `POST /events` returns 200 with the trace status
+
+When an event is accepted, `POST /events` returns `200 OK` with the same body as `GET /traces/{traceId}/status`, showing the trace state after the event.
+
+## Columns of `trace_state`
+
+- `next_expected_before` stores the deadline (time the event was received plus `nextEventTtlSeconds`) instead of the receipt time and the TTL. The expiration check becomes a single comparison with the current time.
+- There is no `received_at`: the receipt time is only used to calculate `next_expected_before`.
+- There is no `final_event`: it would repeat `status = COMPLETED`, and two columns with the same fact could disagree.
+- `success` is a boolean, because `result` accepts only `SUCCESS` and `ERROR`. It has no default, because `result` is required.
+- `occurred_at` keeps the `occurredAt` of the last event, returned as `lastEventOccurredAt`.
+- There is no `last_event_id`: repeated `eventId` values are accepted as normal events (answer 1).
+- `events_received` is a counter of the accepted events, because the events themselves are not stored.
+- `metadata` is not stored (answer 8).
+
 # Answers
+
 1. What should happen if the same `eventId` is received more than once?
-Since we are only storing the status and not the whole set of events, then we can't easily guarantee if an `eventId` were already sent, so we will accept it as a normal event.
+   Since we are only storing the status and not the whole set of events, then we can't easily guarantee if an `eventId` were already sent, so we will accept it as a normal event.
 
 2. What should happen if an event arrives with a different `eventName` than the currently expected event?
-Similar to before 409 status.
+   409 - Conflict.
 
 3. What should happen if the expected event arrives after the TTL already expired?
-Similar to before 409 status.
+   409 - Conflict. After the 409, the trace status is updated to `TTL_EXPIRED_FOR_EVENT` and the last event result to `ERROR`.
 
 4. Should TTL be calculated from `occurredAt` or from the time the event was received by the service?
-The TTL should be calculated from the moment that the event is received by this service. To use `occurredAt` to calculate we would need to synchronize the clocks from different systems. This is a complicated task and, sometimes, even impossible.
+   The TTL should be calculated from the moment that the event is received by this service. To use `occurredAt` to calculate we would need to synchronize the clocks from different systems. This is a complicated task and, sometimes, even impossible.
 
 5. Should a completed trace accept more events?
-No. It should receive a 409. If we allow a completed trace to accept more events, then we would need to allow out of order events. Allowing out of order would increase the complexity of our system and could affect answer 2.
+   No. It should receive a 409. If we allow a completed trace to accept more events, then we would need to allow out of order events. Allowing out of order would increase the complexity of our system and could affect answer 2.
 
 6. What should happen if the first event is also a final event?
-The spec in readme.md says "If the event is marked as final, the trace should move to `COMPLETED`." So we will handle it as a final event moving the state to final and not receiving any more events.
+   The spec in readme.md says "If the event is marked as final, the trace should move to `COMPLETED`." So we will handle it as a final event moving the state to final and not receiving any more events.
 
 7. What should happen if an event with `result = ERROR` defines a next expected event?
-The status remains "status": "WAITING_OTHER_EVENT", but the "lastEventResult": "ERROR",
+   The status remains "status": "WAITING_OTHER_EVENT", but the "lastEventResult": "ERROR",
 
 8. Should `metadata` be stored as JSON, structured columns, or ignored?
-Since our focus is to only answer the API of status then we will ignore the `metadata`. However, if we would store all data we would store it as plain json if we didn't need to do any kind of filter on this data.
+   Since our focus is to only answer the API of status then we will ignore the `metadata`. However, if we would store all data we would store it as plain json if we didn't need to do any kind of filter on this data.
 
 9. How should the service avoid inconsistent trace states?
-The consistent state is defined by the most recent event, kept in a table with one row per trace holding its most recent information. Before applying an event, the service reads the trace row with `SELECT ... FOR UPDATE` inside the transaction that updates it, checks whether the new event keeps the trace in a consistent state, and then updates the row.
-The lock makes concurrent requests for the same trace run one at a time, so two requests never decide based on the same state.
+   The consistent state is defined by the most recent event, kept in a table with one row per trace holding its most recent information. Before applying an event, the service reads the trace row with `SELECT ... FOR UPDATE` inside the transaction that updates it, checks whether the new event keeps the trace in a consistent state, and then updates the row.
+   The lock makes concurrent requests for the same trace run one at a time, so two requests never decide based on the same state.
 
 10. What should be returned when querying a `traceId` that does not exist?
-Should return 404 - Not Found following REST semi-standard.
+    Should return 404 - Not Found following REST semi-standard.
 
 11. What to do if an event doesn't have ttl or `nextExpectedEvent`?
-In case of missing `nextEventTtlSeconds` then `nextExpectedBefore` is null and the ttl is infinity.
-In case of missing `nextExpectedEvent` then `nextExpectedEvent` is null and any event is accepted.
+    In case of missing `nextEventTtlSeconds` then `nextExpectedBefore` is null and the ttl is infinity.
+    In case of missing `nextExpectedEvent` then `nextExpectedEvent` is null and any event is accepted.
 
 12. What to do if an event happens during a daylight saving time change?
-Persist the data with UTC and only add timezone when needed to avoid those situations.
+    Persist the data with UTC and only add timezone when needed to avoid those situations.
 
 13. What to do if the event is bigger than 1MB
-We will return a status error 413 and not count the event in `eventCount`.
+    We will return a status error 413 and not count the event in `eventCount`.
 
 14. What will happen if an event is received at the same instant that ttl is expired?
-The ttl is exclusive, meaning that the event won't be accepted and the state is an error
+    The ttl is exclusive, meaning that the event won't be accepted and the state is an error
 
 15. Are rejected events saved?
-No and `eventsReceived` counts only valid events.
+    No and `eventsReceived` counts only valid events, however, if an event come after the ttl, it will update the status to `TTL_EXPIRED_FOR_EVENT` and result to `ERROR`.
+
