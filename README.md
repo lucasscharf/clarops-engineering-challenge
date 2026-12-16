@@ -841,6 +841,7 @@ If `RULES_EVALUATED` arrives after the deadline, `POST /events` returns `409 Con
 | Event name different from `nextExpectedEvent` (answer 2)                                                                                                   | `409 Conflict`          |
 | Any event after the deadline, or for an expired trace (answers 3, 14 and 15)                                                                               | `409 Conflict`          |
 | Event for a `COMPLETED` trace (answer 5)                                                                                                                   | `409 Conflict`          |
+| Event for a trace whose last event has result `ERROR` (answers 7 and 11)                                                                                   | `409 Conflict`          |
 | Missing required field, `result` outside `SUCCESS` and `ERROR`, `occurredAt` without offset, text field over 255 characters, or `nextEventTtlSeconds` <= 0 | `400 Bad Request`       |
 | Request body larger than 1MB (answer 13)                                                                                                                   | `413 Content Too Large` |
 | `GET` for an unknown `traceId` (answer 10)                                                                                                                 | `404 Not Found`         |
@@ -856,6 +857,25 @@ Error bodies use the Spring Boot default format:
 }
 ```
 
+# Running the Tests
+
+The unit tests run in the local gate, together with Spotless:
+
+```bash
+./mvnw clean spotless:apply verify
+```
+
+The Hurl end-to-end tests need [Hurl](https://hurl.dev) installed and the application running on `localhost:8080`:
+
+```bash
+./mvnw spring-boot:run     # first terminal
+hurl --test hurl/*.hurl    # second terminal
+```
+
+- `ttl-expired-flow.hurl`, `late-event-flow.hurl` and `late-unexpected-event-flow.hurl` wait 3 seconds, because the TTL counts from the time the service receives the event (answer 4) and Hurl can't change the service clock.
+- The data stays in the database between runs, so the files build `eventId` and `traceId` with `{{newUuid}}` and can run again without recreating the database.
+- The two fixtures in `hurl/fixtures/` have a fixed `traceId`. The body of `payload-too-large.json` is rejected before it reaches the database; the trace of `payload-at-limit.json` keeps the events of earlier runs, so `payload-at-limit.hurl` checks only the response code and the `traceId`.
+
 # Decisions
 
 ## Use empty class instead of interface
@@ -870,9 +890,9 @@ The password isn't changed to run the application since the values are only for 
 
 Both `POST /events` and `GET /traces/{traceId}/status` read a single row of `trace_state` by `trace_id`. The primary key index already makes this lookup cheap, so no other index is needed.
 
-## We limited the size of the event to 1MB. Bigger events will receive error.
+## We limited the size of the event to 1MB. Bigger events will receive an error.
 
-This challenge didn't define the limits so I defined a value that is reasonable. Datadog limit is 1MB (https://docs.datadoghq.com/logs/log_collection/?tab=host).
+This challenge didn't define the limits, so I defined a reasonable value. The Datadog limit is 1MB (https://docs.datadoghq.com/logs/log_collection/?tab=host).
 
 The limit is 2^20 bytes and applies to `POST /events`. A request without `Content-Length` (chunked) is read up to one byte past the limit, so it is also rejected with `413 Content Too Large` before the JSON is parsed.
 
@@ -934,7 +954,7 @@ This is an ambiguity of the challenge document: it defines `STARTED` only for th
 
 ## Text fields are limited to 255 characters
 
-`traceId`, `eventName` and `nextExpectedEvent` accept at most 255 characters, the size of their `VARCHAR(255)` columns. A longer value gets `400 Bad Request` instead of a database error. The reason behind it is to limit the payload size (work well with the limit on payload size).
+`traceId`, `eventName` and `nextExpectedEvent` accept at most 255 characters, the size of their `VARCHAR(255)` columns. A longer value gets `400 Bad Request` instead of a database error. The reason behind it is to limit the payload size (it works well with the limit on the payload size).
 
 ## `occurredAt` must have a time zone offset
 
@@ -964,12 +984,27 @@ The challenge doesn't say what happens when two first events of the same trace a
 
 ## The implementation is divided into three parts
 
-The implementation (Task 5 in `TASKS.md`) is divided into three parts to make it easier to validate the outcome of each one: `TraceStateMachine`, checked by the unit tests; `POST /events`, checked by the Hurl requests on that endpoint; and `GET /traces/{traceId}/status` with the 1MB limit, checked by the whole Hurl suite and `./mvnw verify`.
+The implementation (Task 5 in `TASKS.md`) is divided into three parts to make it easier to validate the outcome of each one, and each part is checked only by the tests of its functionality: `TraceStateMachine`, checked by `TraceStateMachineTest`; `POST /events`, checked by `EventRequestTest` and the Hurl files that don't use the status endpoint (`invalid-request.hurl`, `repeated-event-flow.hurl` and `payload-at-limit.hurl`); and `GET /traces/{traceId}/status` with the 1MB limit, checked by `./mvnw verify` and the whole Hurl suite.
+
+# Trade-offs
+
+A summary of the trade-offs recorded in the decisions and answers above.
+
+- Only the current state of each trace is stored, with no event history. One row per trace is enough for the status endpoint, but a repeated `eventId` can't be detected and is accepted as a normal event (answer 1), and `metadata` is not stored (answer 8).
+- The TTL counts from the time the service receives the event. There is no need to synchronize the clocks of different services, and the deadline depends on when the event reaches the service (answer 4).
+- A completed trace rejects new events with 409, so the service doesn't need to handle events out of order (answer 5).
+- An event with result `ERROR` leaves the trace inconsistent, and the trace accepts no more events (answers 7 and 11).
+- The trace row is locked with `SELECT ... FOR UPDATE`, so concurrent requests for the same trace run one at a time (answer 9), and two first events of the same trace are handled with `ON CONFLICT DO NOTHING`. For the sake of simplicity, these concurrent scenarios have no automated test.
+- The status is a `CHAR(1)` column with a `CHECK` constraint instead of an auxiliary table. Each request avoids a join, and the meaning of the codes lives in the DDL and in the Java enum.
+- Services are concrete classes, with no interfaces. There is a single implementation of each one, so an interface would add complexity with no gain.
+- Events larger than 1MB are rejected with 413 and not counted (answer 13), and the text fields accept at most 255 characters, which also limits the payload size.
+- The dates in the response are truncated to seconds, as in the examples, while the service keeps their full precision.
+- The database password stays as `CHANGE_ME` in the configuration, because the values are only for local use. A real deployment would read it from a key vault.
 
 # Answers
 
 1. What should happen if the same `eventId` is received more than once?
-   Since we are only storing the status and not the whole set of events, then we can't easily guarantee if an `eventId` were already sent, so we will accept it as a normal event.
+   Since we are only storing the status and not the whole set of events, then we can't easily know if an `eventId` was already sent, so we will accept it as a normal event.
 
 2. What should happen if an event arrives with a different `eventName` than the currently expected event?
    409 - Conflict.
@@ -987,10 +1022,10 @@ The implementation (Task 5 in `TASKS.md`) is divided into three parts to make it
    The spec in readme.md says "If the event is marked as final, the trace should move to `COMPLETED`." So we will handle it as a final event moving the state to final and not receiving any more events.
 
 7. What should happen if an event with `result = ERROR` defines a next expected event?
-   The status remains "status": "WAITING_OTHER_EVENT", but the "lastEventResult": "ERROR". Further events events send to this endpoint should return 409 and not increase `eventsReceived` since we are already in a inconsistent state.
+   The status remains "status": "WAITING_OTHER_EVENT", but the "lastEventResult": "ERROR". Further events sent to this endpoint should return 409 and not increase `eventsReceived`, since we are already in an inconsistent state.
 
 8. Should `metadata` be stored as JSON, structured columns, or ignored?
-   Since our focus is to only answer the API of status then we will ignore the `metadata`. However, if we would store all data we would store it as plain json if we didn't need to do any kind of filter on this data.
+   Since our focus is to only answer the API of status then we will ignore the `metadata`. However, if we stored all the data, we would store it as plain JSON, as long as we didn't need to filter on it.
 
 9. How should the service avoid inconsistent trace states?
    The consistent state is defined by the most recent event, kept in a table with one row per trace holding its most recent information. Before applying an event, the service reads the trace row with `SELECT ... FOR UPDATE` inside the transaction that updates it, checks whether the new event keeps the trace in a consistent state, and then updates the row.
@@ -1006,12 +1041,12 @@ The implementation (Task 5 in `TASKS.md`) is divided into three parts to make it
 12. What to do if an event happens during a daylight saving time change?
     Persist the data with UTC and only add timezone when needed to avoid those situations.
 
-13. What to do if the event is bigger than 1MB
+13. What to do if the event is bigger than 1MB?
     We will return a status error 413 and not count the event in `eventsReceived`.
 
 14. What will happen if an event is received at the same instant that ttl is expired?
     The ttl is exclusive, meaning that the event won't be accepted and the state is an error
 
 15. Are rejected events saved?
-    No and `eventsReceived` counts only valid events, however, if an event come after the ttl, it will update the status to `TTL_EXPIRED_FOR_EVENT` and result to `ERROR`.
+    No and `eventsReceived` counts only valid events, however, if an event comes after the ttl, it will update the status to `TTL_EXPIRED_FOR_EVENT` and result to `ERROR`.
 

@@ -8,7 +8,7 @@ Notation:
 
 > Prompts I send
 >
->> Claude's anser
+>> Claude's answer
 
 ## Prompts
 
@@ -405,3 +405,19 @@ Notation:
 
 - The dates in the response are truncated to seconds, as in the README examples.
 
+### Task 6
+
+> Verify if there is missing any documentation
+>
+>> Compared README.md, SETUP.md, TASKS.md and AI_USAGE.md with the required deliverables. Missing in README.md: how to run the Hurl tests (also absent from the SETUP.md prerequisites), the problem understanding, a trade-offs section, and the testing standard with the reason for each Hurl scenario. Out of date: the error table has no row for an event after an `ERROR` result (answers 7 and 11), and the decision "The implementation is divided into three parts" still describes the old checks of Task 5.2. In AI_USAGE.md: three "reason pending" items, and the unit test standard prompt only states the `@DisplayName` and `@Nested` structure.
+
+
+> 1. Add how to run the tests
+> 2. What do you need to write the problem understanding?
+> 3. Create a section of trade-offs
+> 4. What do you need for the test scenarios?
+> 5. Update the error table
+> 6. Update the division of tasks
+> 7. Fix typos
+>
+>> Added "Running the Tests" to README.md (the gate, Hurl with the application on port 8080, the 3-second waits, `{{newUuid}}` and the fixed fixture traces) and Hurl to the SETUP.md prerequisites; a "Trade-offs" section that summarizes the trade-offs already recorded; a 409 row for an event after an `ERROR` result; the checks of each step in the decision "The implementation is divided into three parts"; and typo fixes in README.md, TASKS.md and the AI_USAGE.md notation. For the problem understanding and the test scenarios, listed what Claude needs from the human instead of writing them.

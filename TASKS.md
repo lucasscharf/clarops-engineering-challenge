@@ -1,6 +1,6 @@
 # Tasks
 
-During the process, the AI_USAGE will be updated by claude itself as part of its harness. The AI_USAGE will also contain any part I changed by hand in the claude changes.
+During the process, the AI_USAGE will be updated by Claude itself as part of its harness. The AI_USAGE will also contain any part I changed by hand in Claude's changes.
 Each commit represents a single step or substep so it is possible to see the evolution of deliveries.
 
 ## Task 1 — Pre working tasks (ok)
@@ -18,7 +18,7 @@ Expected outcome: TASKS.md filled, CLAUDE.md filled (alongside any needed harnes
 ## Task 2 - Answer open questions
 
 There are some questions that need to be answered in the README.md, need to answer them (ok)
-In this step other questions that would rise should be answered (ok)
+In this step other questions that arise should be answered (ok)
 
 Human part: Define the approach to answer the questions
 AI part: challenge the human about the answer
@@ -31,21 +31,21 @@ Define the DDL for the data model and include the initialization script inside t
 Generate the empty classes for testing (ok)
 
 Human part: define the data model, review the AI work
-AI part: confirm if the requirements would be met the solution, generate the init script
-Expected outcome: A ER document with database schema in readme.md, examples of the output in readme.md, initialization script, update the Decisions section in README.md with the generated data model and reasons behind it
+AI part: confirm if the requirements would be met by the solution, generate the init script
+Expected outcome: An ER document with database schema in readme.md, examples of the output in readme.md, initialization script, update the Decisions section in README.md with the generated data model and reasons behind it
 
 ## Task 4 - Generate test (unit and hurl tests)
 
 Understand about hurl testing and technology
 Generate test definition
-Validate testings
+Validate the tests
 Generate tests
 
-Human part: Define what need to be tested, review the generated test
+Human part: Define what needs to be tested, review the generated test
 AI part: confirm if the requirements would be fixed by the solution
 Expected outcome: updating the Decisions section in README.md about the testing, all the prompts generated for the tests and a summary about the conversation, a set of tests written in junit and hurl (all failing)
 
-## Task 5 - Create the code to pass into the tests < We are here
+## Task 5 - Create the code to pass into the tests
 
 Create subtasks for development (I will delay until this task to define how we will do the development then I will update TASKS.md)
 Generate code
@@ -81,7 +81,7 @@ Reject request bodies larger than 1MB with 413, including requests without `Cont
 
 Expected outcome: `./mvnw clean spotless:apply verify` green and `hurl --test hurl/*.hurl` passing 100%
 
-## Task 6 - Create the documentation
+## Task 6 - Create the documentation < We are here
 
 Update the readme
 Add any needed
@@ -110,7 +110,7 @@ In AI_USAGE.md (README.md:302 and README.md:519-530):
 - important corrections made to the AI output;
 - generated code that required manual review or adjustment.
 
-AI part: generated the documentation according guide
+AI part: generate the documentation according to the guide
 Human part: review and increment generated documentation
 Expected outcome: any missed documentation and important considerations
 

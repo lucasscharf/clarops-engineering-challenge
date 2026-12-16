@@ -5,6 +5,7 @@
 - Java 21
 - Docker (Docker Desktop or [Colima](https://github.com/abiosoft/colima) recommended)
 - Maven (or use the included `./mvnw` wrapper)
+- [Hurl](https://hurl.dev), to run the end-to-end tests (see "Running the Tests" in README.md)
 
 ---
 
