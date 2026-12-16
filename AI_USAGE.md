@@ -368,8 +368,7 @@ Notation:
 > Can we create an automated test to cover this scenario?
 >
 >> Yes, with limits. Hurl runs files in parallel in test mode, but the files can't share a captured `traceId` or guarantee that the requests overlap, so it would be a weak test. The reliable option is a Spring integration test against the real PostgreSQL that starts 20 first events of one trace at the same moment and checks that none fails and the trace counts 20; even so, a race can only be made very likely, not certain. It goes against the decisions "No test covers concurrent requests" and "the integration tests use Hurl", so it waits for the human's approval.
-
-
+>
 > Add as a decision in README.md that we won't use Spring integration tests to test concurrent scenarios, for the sake of simplicity
 >
 >> Replaced the decision "No test covers concurrent requests" with "Concurrent scenarios are not tested with Spring integration tests", which states the reason and covers both the lock of answer 9 and two first events of the same trace.
@@ -377,3 +376,32 @@ Notation:
 #### Rejected Suggestions
 
 - A Spring integration test sending 20 parallel first events of one trace: rejected for the sake of simplicity.
+
+> Let's implement step 5.3
+>
+>> Implemented `TraceService.getStatus` (reads the trace, calculates the status with `statusAt` at the current time, 404 for an unknown `traceId`) and `EventSizeLimitFilter`, which rejects a `POST /events` body larger than 1,048,576 bytes with 413, reading a body without `Content-Length` up to one byte past the limit. The first Hurl run failed in 6 files: the `POST` returned the deadline with nanoseconds from the in-memory clock, while the `GET` returned the microseconds stored by `TIMESTAMPTZ`. The tests were right, so the clock was changed to tick in microseconds. `./mvnw clean spotless:apply verify` is green with 49 tests, and `hurl --test hurl/*.hurl` passed all 18 files twice in a row without recreating the database. Still open: an `occurredAt` sent with more than microsecond precision would also come back different from `POST` and `GET`.
+
+#### Corrections to the AI Output
+
+- The clock had nanosecond precision, so `POST /events` and `GET /traces/{traceId}/status` returned different deadlines; it now ticks in microseconds, the precision of `TIMESTAMPTZ`.
+
+#### Parts Generated or Assisted by AI
+
+- `TraceService.getStatus`, `EventSizeLimitFilter` and the microsecond clock in `ClockConfig` (Task 5.3).
+
+> Why did you add a clock with a duration of microseconds?
+>
+>> `Clock.systemUTC()` returned instants with nanoseconds (the Hurl failure showed `...072348336Z`), and `TIMESTAMPTZ` stores microseconds. `POST /events` builds its response from the state in memory, while `GET` reads it back from the database, so the two deadlines differed in 6 Hurl files. `Clock.tick(..., Duration.ofNanos(1_000))` truncates every instant to a whole microsecond, so the value in memory is the value stored. Alternatives: truncate `receivedAt` in the service, or read the row back after saving it.
+>
+> We will truncate the results to the user at second level, as we did in the examples of the documentation *[the README request example pasted]*. Truncate the values in the payload, since this is something related to the payload writing.
+>
+>> Added `@JsonFormat` with the pattern `uuuu-MM-dd'T'HH:mm:ssX` in UTC to `lastEventOccurredAt` and `nextExpectedBefore` in `TraceStatusResponse`, so the dates are truncated to seconds only when the response is written, and restored `Clock.systemUTC()`. Updated the decision "Dates are returned in UTC". The gate is green with 49 tests and the 18 Hurl files pass; with curl, an `occurredAt` of `2026-06-15T07:00:00.987654321-03:00` is returned as `2026-06-15T10:00:00Z` by `POST` and `GET`, while the database keeps `10:00:00.987654`.
+
+#### Rejected Suggestions
+
+- A clock that ticks in microseconds to make the dates of `POST` and `GET` match: the human chose to truncate the dates to seconds when the response is written, because it is a concern of the payload writing.
+
+#### Manual Decisions
+
+- The dates in the response are truncated to seconds, as in the README examples.
+

@@ -952,6 +952,8 @@ After the deadline, any event for the trace gets `409 Conflict`, whether it is t
 
 The service stores the dates in UTC (answer 12) and returns them in UTC: an `occurredAt` of `2026-06-15T07:00:00-03:00` is returned as the `lastEventOccurredAt` `2026-06-15T10:00:00Z`.
 
+The dates in the response are truncated to seconds, as in the examples of this document: a deadline of `2026-06-15T10:02:01.834351Z` is returned as `2026-06-15T10:02:01Z`. The truncation happens only when the response is written; the stored dates keep their full precision.
+
 ## A trace with an `ERROR` result accepts no more events, but still expires
 
 An event with result `ERROR` that is not final leaves the trace in an inconsistent state, with or without a next expected event, so further events get `409 Conflict` and are not counted (answers 7 and 11). A trace that waits for an event with a deadline still expires: after the deadline, its status is `TTL_EXPIRED_FOR_EVENT`, like any other waiting trace.

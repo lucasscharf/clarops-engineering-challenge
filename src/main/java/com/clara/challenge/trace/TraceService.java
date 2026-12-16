@@ -35,7 +35,9 @@ public class TraceService {
 
   @Transactional(readOnly = true)
   public TraceStatusResponse getStatus(String traceId) {
-    throw new UnsupportedOperationException("Not implemented yet");
+    TraceState state =
+        repository.findById(traceId).orElseThrow(() -> new TraceNotFoundException(traceId));
+    return toResponse(state, clock.instant());
   }
 
   private TraceStatusResponse toResponse(TraceState state, Instant now) {
