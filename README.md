@@ -952,6 +952,10 @@ After the deadline, any event for the trace gets `409 Conflict`, whether it is t
 
 The service stores the dates in UTC (answer 12) and returns them in UTC: an `occurredAt` of `2026-06-15T07:00:00-03:00` is returned as the `lastEventOccurredAt` `2026-06-15T10:00:00Z`.
 
+## A trace with an `ERROR` result accepts no more events, but still expires
+
+An event with result `ERROR` that is not final leaves the trace in an inconsistent state, with or without a next expected event, so further events get `409 Conflict` and are not counted (answers 7 and 11). A trace that waits for an event with a deadline still expires: after the deadline, its status is `TTL_EXPIRED_FOR_EVENT`, like any other waiting trace.
+
 ## The implementation is divided into three parts
 
 The implementation (Task 5 in `TASKS.md`) is divided into three parts to make it easier to validate the outcome of each one: `TraceStateMachine`, checked by the unit tests; `POST /events`, checked by the Hurl requests on that endpoint; and `GET /traces/{traceId}/status` with the 1MB limit, checked by the whole Hurl suite and `./mvnw verify`.
@@ -991,7 +995,7 @@ The implementation (Task 5 in `TASKS.md`) is divided into three parts to make it
 
 11. What to do if an event doesn't have ttl or `nextExpectedEvent`?
     In case of missing `nextEventTtlSeconds` then `nextExpectedBefore` is null and the ttl is infinity.
-    In case of missing `nextExpectedEvent` then `nextExpectedEvent` is null and any event is accepted.
+    In case of missing `nextExpectedEvent` then `nextExpectedEvent` is null and any event is accepted, as long as the trace is in a consistent state: after an event with result `ERROR`, further events get 409 (answer 7).
 
 12. What to do if an event happens during a daylight saving time change?
     Persist the data with UTC and only add timezone when needed to avoid those situations.

@@ -287,8 +287,7 @@ Notation:
 > Were all the gaps between the README and the tests implemented (or marked as not to be done)? *(translated from Portuguese)*
 >
 >> Yes: the three undefined behaviors became decisions with unit and Hurl tests, four missing tests were added, and the error body and `/api/health` tests are recorded as rejected suggestions. Concurrency stays out by the decision "No test covers concurrent requests". Two behaviors are checked only by unit tests: the event at the exact deadline instant (answer 14) and an `ERROR` result with a next event (answer 7).
-
-
+>
 > I've updated the answer 7. See if this changes the behavior of any test. If not, then implement a test to validate answer 7.
 >
 >> No existing test changed: none sends an event after an `ERROR` event that defines a next event. Added the unit test "Given a trace waiting after an event with result ERROR, when the expected event arrives before the deadline, then it is rejected and the trace is unchanged" and `hurl/error-result-flow.hurl` (`ERROR` with a next event gives `WAITING_OTHER_EVENT` with `ERROR`; the expected event gets 409; the `GET` shows the trace unchanged with `eventsReceived` 1). Open points: whether answer 7 also applies to an `ERROR` event with no next event, whether that trace still expires after the deadline, and the conflict with README "Expected Event Arrives".
@@ -300,7 +299,7 @@ Notation:
 > At the end of each subtask, we will run the related tests and they must pass.
 >
 >> With "the tests must pass" at the end of each step, the POST step can't be closed: 14 of the 18 Hurl files also call `GET`, and Hurl stops a file at its first failure. Proposed instead: 5.1 the state machine and the `EventRequest` validation (all unit tests green); 5.2 `POST /events` and `GET /traces/{traceId}/status` together (every Hurl file except `payload-too-large.hurl`); 5.3 the 1MB limit (the whole Hurl suite).
-
+>
 > We will follow my approach, however in step 2 only the four tests must pass (register it as a thing I didn't accept from you).
 > We will do it to make the tests related to the functionalities.
 
@@ -315,3 +314,22 @@ Notation:
 > Create subtasks in the tasks
 >
 >> Added Task 5.1 (`TraceStateMachine`, with the 32 unit tests passing), Task 5.2 (`POST /events`, with the request validation, the row lock, the first-event race checked by hand, the commit before the 409, and `EventRequestTest`, `invalid-request.hurl`, `repeated-event-flow.hurl` and `payload-at-limit.hurl` passing) and Task 5.3 (`GET /traces/{traceId}/status`, the 404 and the 1MB limit, with the gate green and the whole Hurl suite passing) to TASKS.md. The four tests of Task 5.2 are Claude's reading of the human's "only the four tests must pass", pending confirmation.
+
+
+> Implement task 5.1, ask me questions if needed
+>
+>> Asked two questions before writing the code. (1) After an `ERROR` event with a next event, does the trace still expire after the deadline? (2) Does an `ERROR` event with no next event also make further events get 409?
+>
+> 1. Expires.
+> 2. The message in answer 7 is about things that put the event in an error state. Because of that we are in an inconsistent state. Answer 11 assumes that we are in a consistent state (update answer 11 to make that part clear).
+>
+>> Implemented `start`, `apply` and `statusAt`. `apply` takes the status at the receipt time: `COMPLETED` rejects the event; `TTL_EXPIRED_FOR_EVENT` records the expiration with result `ERROR` and rejects the event; `STARTED` and `WAITING_OTHER_EVENT` reject the event when the last result is `ERROR` (answers 7 and 11) or when it is not the expected one (answer 2). A final event drops the next expected event, a TTL without a next event is ignored, and the deadline is the receipt time plus the TTL. Updated answer 11 and added the decision "A trace with an `ERROR` result accepts no more events, but still expires". The 32 tests of `TraceStateMachineTest` pass.
+
+#### Manual Decisions
+
+- A trace waiting after an `ERROR` event still expires after its deadline.
+- Any non-final event with result `ERROR` leaves the trace inconsistent, so further events get 409; answer 11 applies only to a consistent trace.
+
+#### Parts Generated or Assisted by AI
+
+- `TraceStateMachine` (Task 5.1).
